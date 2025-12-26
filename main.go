@@ -5,9 +5,12 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"strconv"
 	"sync"
 )
+
+const storageFile = "todos.json"
 
 // Todo represents a todo item
 type Todo struct {
@@ -23,6 +26,8 @@ var (
 )
 
 func main() {
+	loadTodos()
+
 	// API Endpoints
 	http.HandleFunc("/api/todos", handleTodos)
 	http.HandleFunc("/api/todos/", handleTodoByID)
@@ -34,6 +39,44 @@ func main() {
 	port := ":8080"
 	fmt.Printf("Server starting on http://localhost%s\n", port)
 	log.Fatal(http.ListenAndServe(port, nil))
+}
+
+func loadTodos() {
+	mu.Lock()
+	defer mu.Unlock()
+
+	data, err := os.ReadFile(storageFile)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return
+		}
+		log.Printf("Error reading storage file: %v", err)
+		return
+	}
+
+	if err := json.Unmarshal(data, &todos); err != nil {
+		log.Printf("Error unmarshaling todos: %v", err)
+		return
+	}
+
+	// Update nextID based on loaded todos
+	for _, t := range todos {
+		if t.ID >= nextID {
+			nextID = t.ID + 1
+		}
+	}
+}
+
+func saveTodos() {
+	data, err := json.MarshalIndent(todos, "", "  ")
+	if err != nil {
+		log.Printf("Error marshaling todos: %v", err)
+		return
+	}
+
+	if err := os.WriteFile(storageFile, data, 0644); err != nil {
+		log.Printf("Error writing storage file: %v", err)
+	}
 }
 
 func handleTodos(w http.ResponseWriter, r *http.Request) {
@@ -55,6 +98,7 @@ func handleTodos(w http.ResponseWriter, r *http.Request) {
 		todo.ID = nextID
 		nextID++
 		todos = append(todos, todo)
+		saveTodos()
 		mu.Unlock()
 
 		w.Header().Set("Content-Type", "application/json")
@@ -81,6 +125,7 @@ func handleTodoByID(w http.ResponseWriter, r *http.Request) {
 		for i, t := range todos {
 			if t.ID == id {
 				todos[i].Completed = !todos[i].Completed
+				saveTodos()
 				w.Header().Set("Content-Type", "application/json")
 				json.NewEncoder(w).Encode(todos[i])
 				return
@@ -94,6 +139,7 @@ func handleTodoByID(w http.ResponseWriter, r *http.Request) {
 		for i, t := range todos {
 			if t.ID == id {
 				todos = append(todos[:i], todos[i+1:]...)
+				saveTodos()
 				w.WriteHeader(http.StatusNoContent)
 				return
 			}
